@@ -120,6 +120,18 @@ export class PrismaAuthRepository implements AuthRepository {
       });
     } catch (error) {
       if (isUniqueConstraintError(error)) {
+        const racedUser = await this.prisma.user.findUnique({
+          where: { googleSubject: identity.subject },
+          select: {
+            id: true,
+            email: true,
+            emailVerified: true,
+            displayName: true,
+            pictureUrl: true,
+            createdAt: true
+          }
+        });
+        if (racedUser) return racedUser;
         throw new AppError(409, "ACCOUNT_CONFLICT", "The Google account could not be linked to this email.");
       }
       throw error;
@@ -172,90 +184,104 @@ export class PrismaAuthRepository implements AuthRepository {
     newTokenExpiresAt: Date;
     newIdleExpiresAt: Date;
   }): Promise<"rotated" | "reused" | "invalid"> {
-    return this.prisma.$transaction(async (tx) => {
-      const now = new Date();
-      const current = await tx.refreshToken.findUnique({
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const now = new Date();
+        const current = await tx.refreshToken.findUnique({
+          where: { id: input.currentTokenId },
+          include: { session: true }
+        });
+
+        if (!current) return "invalid";
+
+        if (current.revokedAt) {
+          if (current.replacedByTokenHash && !current.session.revokedAt) {
+            await tx.session.updateMany({
+              where: { id: current.sessionId, revokedAt: null },
+              data: { revokedAt: now, revocationReason: "TOKEN_REUSE" }
+            });
+            await tx.refreshToken.updateMany({
+              where: { sessionId: current.sessionId, revokedAt: null },
+              data: { revokedAt: now }
+            });
+            return "reused";
+          }
+          return "invalid";
+        }
+
+        const sessionExpired =
+          current.session.revokedAt !== null ||
+          current.session.idleExpiresAt <= now ||
+          current.session.absoluteExpiresAt <= now ||
+          current.expiresAt <= now;
+
+        if (sessionExpired) {
+          await tx.session.updateMany({
+            where: { id: current.sessionId, revokedAt: null },
+            data: { revokedAt: now, revocationReason: "EXPIRED" }
+          });
+          await tx.refreshToken.updateMany({
+            where: { sessionId: current.sessionId, revokedAt: null },
+            data: { revokedAt: now }
+          });
+          return "invalid";
+        }
+
+        const claimed = await tx.refreshToken.updateMany({
+          where: { id: current.id, revokedAt: null, expiresAt: { gt: now } },
+          data: {
+            revokedAt: now,
+            replacedByTokenHash: input.newTokenHash
+          }
+        });
+
+        if (claimed.count !== 1) {
+          const latest = await tx.refreshToken.findUnique({ where: { id: current.id } });
+          if (latest?.replacedByTokenHash) {
+            await tx.session.updateMany({
+              where: { id: current.sessionId, revokedAt: null },
+              data: { revokedAt: now, revocationReason: "TOKEN_REUSE" }
+            });
+            await tx.refreshToken.updateMany({
+              where: { sessionId: current.sessionId, revokedAt: null },
+              data: { revokedAt: now }
+            });
+            return "reused";
+          }
+          return "invalid";
+        }
+
+        await tx.refreshToken.create({
+          data: {
+            sessionId: current.sessionId,
+            tokenHash: input.newTokenHash,
+            expiresAt: input.newTokenExpiresAt
+          }
+        });
+
+        await tx.session.update({
+          where: { id: current.sessionId },
+          data: {
+            lastActivityAt: now,
+            idleExpiresAt: input.newIdleExpiresAt
+          }
+        });
+
+        return "rotated";
+      }, { isolationLevel: "Serializable" });
+    } catch (error) {
+      if (!isSerializationFailure(error)) throw error;
+
+      // A competing refresh may have committed while this transaction retried.
+      // Conservatively revoke the family rather than allow two valid refresh chains.
+      const token = await this.prisma.refreshToken.findUnique({
         where: { id: input.currentTokenId },
-        include: { session: true }
+        select: { sessionId: true }
       });
-
-      if (!current) return "invalid";
-
-      if (current.revokedAt) {
-        if (current.replacedByTokenHash && !current.session.revokedAt) {
-          await tx.session.updateMany({
-            where: { id: current.sessionId, revokedAt: null },
-            data: { revokedAt: now, revocationReason: "TOKEN_REUSE" }
-          });
-          await tx.refreshToken.updateMany({
-            where: { sessionId: current.sessionId, revokedAt: null },
-            data: { revokedAt: now }
-          });
-          return "reused";
-        }
-        return "invalid";
-      }
-
-      const sessionExpired =
-        current.session.revokedAt !== null ||
-        current.session.idleExpiresAt <= now ||
-        current.session.absoluteExpiresAt <= now ||
-        current.expiresAt <= now;
-
-      if (sessionExpired) {
-        await tx.session.updateMany({
-          where: { id: current.sessionId, revokedAt: null },
-          data: { revokedAt: now, revocationReason: "EXPIRED" }
-        });
-        await tx.refreshToken.updateMany({
-          where: { sessionId: current.sessionId, revokedAt: null },
-          data: { revokedAt: now }
-        });
-        return "invalid";
-      }
-
-      const claimed = await tx.refreshToken.updateMany({
-        where: { id: current.id, revokedAt: null, expiresAt: { gt: now } },
-        data: {
-          revokedAt: now,
-          replacedByTokenHash: input.newTokenHash
-        }
-      });
-
-      if (claimed.count !== 1) {
-        const latest = await tx.refreshToken.findUnique({ where: { id: current.id } });
-        if (latest?.replacedByTokenHash) {
-          await tx.session.updateMany({
-            where: { id: current.sessionId, revokedAt: null },
-            data: { revokedAt: now, revocationReason: "TOKEN_REUSE" }
-          });
-          await tx.refreshToken.updateMany({
-            where: { sessionId: current.sessionId, revokedAt: null },
-            data: { revokedAt: now }
-          });
-          return "reused";
-        }
-        return "invalid";
-      }
-
-      await tx.refreshToken.create({
-        data: {
-          sessionId: current.sessionId,
-          tokenHash: input.newTokenHash,
-          expiresAt: input.newTokenExpiresAt
-        }
-      });
-
-      await tx.session.update({
-        where: { id: current.sessionId },
-        data: {
-          lastActivityAt: now,
-          idleExpiresAt: input.newIdleExpiresAt
-        }
-      });
-
-      return "rotated";
-    }, { isolationLevel: "Serializable" });
+      if (!token) return "invalid";
+      await this.revokeRefreshFamily(token.sessionId, "TOKEN_REUSE");
+      return "reused";
+    }
   }
 
   async revokeRefreshFamily(sessionId: string, reason: string): Promise<void> {
@@ -376,4 +402,11 @@ function isUniqueConstraintError(error: unknown): boolean {
     error !== null &&
     "code" in error &&
     error.code === "P2002";
+}
+
+function isSerializationFailure(error: unknown): boolean {
+  return typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    error.code === "P2034";
 }

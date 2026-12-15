@@ -55,8 +55,35 @@ if (value.NODE_ENV !== "test" && (!value.JWT_SECRET || !value.CSRF_SECRET)) {
   throw new Error("JWT_SECRET and CSRF_SECRET are required.");
 }
 
+const corsOrigins = value.CORS_ORIGINS.split(",").map((origin) => origin.trim()).filter(Boolean);
+for (const origin of corsOrigins) {
+  let parsedOrigin: URL;
+  try {
+    parsedOrigin = new URL(origin);
+  } catch {
+    throw new Error("Every CORS_ORIGINS entry must be a valid origin URL.");
+  }
+
+  if (parsedOrigin.origin !== origin || parsedOrigin.pathname !== "/" || parsedOrigin.search || parsedOrigin.hash) {
+    throw new Error("CORS_ORIGINS entries must be origins only, without paths, queries or fragments.");
+  }
+
+  if (value.NODE_ENV === "production" && parsedOrigin.protocol !== "https:") {
+    throw new Error("Production CORS origins must use HTTPS.");
+  }
+}
+
+if (value.NODE_ENV === "production") {
+  if (new URL(value.GOOGLE_CALLBACK_URL).protocol !== "https:") {
+    throw new Error("GOOGLE_CALLBACK_URL must use HTTPS in production.");
+  }
+  if (new URL(value.FRONTEND_AUTH_SUCCESS_REDIRECT_URL).protocol !== "https:") {
+    throw new Error("FRONTEND_AUTH_SUCCESS_REDIRECT_URL must use HTTPS in production.");
+  }
+}
+
 export const env = {
   ...value,
-  CORS_ORIGINS: value.CORS_ORIGINS.split(",").map((origin) => origin.trim()).filter(Boolean),
+  CORS_ORIGINS: corsOrigins,
   COOKIE_SECURE: value.NODE_ENV === "production"
 };

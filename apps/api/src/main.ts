@@ -6,7 +6,7 @@ async function bootstrap(): Promise<void> {
   const connectionString = process.env.APPLICATIONINSIGHTS_CONNECTION_STRING;
   if (connectionString) {
     const appInsightsModule = await import("applicationinsights");
-    const appInsights = appInsightsModule.default;
+    const appInsights = appInsightsModule.default ?? appInsightsModule;
     appInsights
       .setup(connectionString)
       .setAutoCollectRequests(true)
@@ -17,24 +17,37 @@ async function bootstrap(): Promise<void> {
       .start();
   }
 
-  const [{ env }, { prisma }, { createApp }, { logger }] = await Promise.all([
+  const [
+    { env },
+    { prisma },
+    { createApp },
+    { logger },
+    { cleanupExpiredData, startMaintenance }
+  ] = await Promise.all([
     import("./config/env.js"),
     import("./infrastructure/database/prisma.js"),
     import("./app.js"),
-    import("./shared/logging/logger.js")
+    import("./shared/logging/logger.js"),
+    import("./infrastructure/database/maintenance.js")
   ]);
 
   await prisma.$connect();
+  await cleanupExpiredData().catch((error: unknown) => {
+    logger.error({ err: error }, "Initial data cleanup failed");
+  });
+
   const app = createApp(prisma);
   const server: Server = app.listen(env.PORT);
-
   await once(server, "listening");
   logger.info({ port: env.PORT }, "API server started");
 
+  const maintenanceTimer = startMaintenance();
   let shuttingDown = false;
+
   const shutdown = async (signal: string) => {
     if (shuttingDown) return;
     shuttingDown = true;
+    clearInterval(maintenanceTimer);
     logger.info({ signal }, "Graceful shutdown started");
 
     const forceClose = setTimeout(() => {
@@ -68,7 +81,6 @@ async function bootstrap(): Promise<void> {
 }
 
 bootstrap().catch((error: unknown) => {
-  // Bootstrap has no configured logger yet.
   process.stderr.write("API bootstrap failed: " + String(error) + "\n");
   process.exit(1);
 });
