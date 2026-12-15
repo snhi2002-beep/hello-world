@@ -6,7 +6,6 @@ import swaggerUi from "swagger-ui-express";
 import type { PrismaClient } from "./generated/prisma/client.js";
 import { env } from "./config/env.js";
 import { prisma as defaultPrisma } from "./infrastructure/database/prisma.js";
-import { logger } from "./shared/logging/logger.js";
 import { errorHandler, notFoundHandler } from "./shared/errors/error-handler.js";
 import { requestContextMiddleware } from "./shared/http/request-context.middleware.js";
 import { databaseRateLimit } from "./shared/middleware/database-rate-limit.js";
@@ -98,9 +97,6 @@ export function createApp(prismaClient: PrismaClient = defaultPrisma) {
   app.use(notFoundHandler);
   app.use(errorHandler);
 
-  app.on("error", (error) => {
-    logger.error({ err: error }, "Express application error");
-  });
 
   return app;
 }
