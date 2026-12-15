@@ -1,27 +1,59 @@
 services:
+  db:
+    image: postgres:17-alpine
+    container_name: hello-world-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-hello_world}
+      POSTGRES_USER: ${POSTGRES_USER:-app_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-this-local-password}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-app_user} -d ${POSTGRES_DB:-hello_world}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    networks:
+      - app_network
+
   web:
     container_name: web
     build:
       context: .
       dockerfile: ./apps/web/Dockerfile
-    restart: always
+    restart: unless-stopped
     ports:
-      - 3000:3000
+      - "3000:3000"
     networks:
       - app_network
+
   api:
     container_name: api
     build:
       context: .
       dockerfile: ./apps/api/Dockerfile
-    restart: always
+    restart: unless-stopped
+    env_file:
+      - ./apps/api/.env
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      PORT: 3001
+      DATABASE_URL: postgresql://${POSTGRES_USER:-app_user}:${POSTGRES_PASSWORD:-change-this-local-password}@db:5432/${POSTGRES_DB:-hello_world}?schema=public
+    depends_on:
+      db:
+        condition: service_healthy
     ports:
-      - 3001:3001
+      - "3001:3001"
     networks:
       - app_network
 
-# Define a network, which allows containers to communicate
-# with each other, by using their container name as a hostname
 networks:
   app_network:
-    external: true
+    driver: bridge
+
+volumes:
+  postgres_data:

@@ -1,6 +1,12 @@
 {
   "$schema": "https://turborepo.dev/schema.json",
-  "globalEnv": ["PORT"],
+  "globalEnv": [
+    "PORT",
+    "NODE_ENV",
+    "DATABASE_URL",
+    "RUN_INTEGRATION_TESTS",
+    "APPLICATIONINSIGHTS_CONNECTION_STRING"
+  ],
   "tasks": {
     "build": {
       "dependsOn": ["^build"],

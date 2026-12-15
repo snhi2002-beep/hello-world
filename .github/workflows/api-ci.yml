@@ -1,0 +1,104 @@
+name: API CI
+
+on:
+  push:
+    branches: [main, "feat/**", "fix/**"]
+    paths:
+      - "apps/api/**"
+      - "packages/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "turbo.json"
+      - ".github/workflows/api-ci.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "apps/api/**"
+      - "packages/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "turbo.json"
+      - ".github/workflows/api-ci.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: api-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: API quality, tests and container build
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: hello_world_test
+          POSTGRES_USER: app_user
+          POSTGRES_PASSWORD: test-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U app_user -d hello_world_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://app_user:test-password@127.0.0.1:5432/hello_world_test?schema=public
+      DATABASE_POOL_MAX: 5
+      JWT_SECRET: test-ci-jwt-secret-at-least-thirty-two-bytes-long
+      CSRF_SECRET: test-ci-csrf-secret-at-least-thirty-two-bytes-long
+      OAUTH_TRANSACTION_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      GOOGLE_CLIENT_ID: test-client-id
+      GOOGLE_CLIENT_SECRET: test-client-secret
+      GOOGLE_CALLBACK_URL: http://localhost:3001/api/v1/auth/google/callback
+      CORS_ORIGINS: http://localhost:3000
+      FRONTEND_AUTH_SUCCESS_REDIRECT_URL: http://localhost:3000/auth/callback
+      ENABLE_API_DOCS: "false"
+      RUN_INTEGRATION_TESTS: "true"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.4.2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.21.0
+          cache: pnpm
+
+      - name: Install workspace dependencies
+        # The current committed lockfile has no workspace importers. Regenerate it
+        # and commit the result before switching this step to --frozen-lockfile.
+        run: pnpm install --no-frozen-lockfile
+
+      - name: Generate Prisma Client
+        run: pnpm --filter api db:generate
+
+      - name: Apply test database migrations
+        run: pnpm --filter api db:migrate:deploy
+
+      - name: Lint API
+        run: pnpm --filter api lint
+
+      - name: Type-check API
+        run: pnpm --filter api typecheck
+
+      - name: Run unit, API and PostgreSQL integration tests
+        run: pnpm --filter api test
+
+      - name: Build API
+        run: pnpm --filter api build
+
+      - name: Build API Docker image
+        run: docker build -f apps/api/Dockerfile -t hello-world-api:ci .

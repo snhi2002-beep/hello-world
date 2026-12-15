@@ -1,0 +1,13 @@
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+coverage/
+**/coverage/
+.env
+.env.*
+!.env.example
+apps/api/src/generated/
+apps/api/.test-dist/
+*.log
+.DS_Store
