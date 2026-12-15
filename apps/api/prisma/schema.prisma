@@ -1,0 +1,80 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id            String    @id @default(uuid()) @db.Uuid
+  googleSubject String    @unique @map("google_subject")
+  email         String    @unique
+  emailVerified Boolean   @default(false) @map("email_verified")
+  displayName   String?   @map("display_name")
+  pictureUrl    String?   @map("picture_url")
+  sessions      Session[]
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  @@map("users")
+}
+
+model Session {
+  id               String       @id @db.Uuid
+  userId           String       @db.Uuid @map("user_id")
+  user             User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ipAddress        String?      @map("ip_address")
+  userAgent        String?      @map("user_agent")
+  createdAt        DateTime     @default(now()) @map("created_at")
+  lastActivityAt   DateTime     @default(now()) @map("last_activity_at")
+  idleExpiresAt    DateTime     @map("idle_expires_at")
+  absoluteExpiresAt DateTime    @map("absolute_expires_at")
+  revokedAt        DateTime?    @map("revoked_at")
+  revocationReason String?      @map("revocation_reason")
+  refreshTokens    RefreshToken[]
+
+  @@index([userId, revokedAt])
+  @@index([idleExpiresAt])
+  @@map("sessions")
+}
+
+model RefreshToken {
+  id                  String    @id @default(uuid()) @db.Uuid
+  sessionId           String    @db.Uuid @map("session_id")
+  session             Session   @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  tokenHash           String    @unique @map("token_hash")
+  expiresAt           DateTime  @map("expires_at")
+  revokedAt           DateTime? @map("revoked_at")
+  replacedByTokenHash String?   @map("replaced_by_token_hash")
+  createdAt           DateTime  @default(now()) @map("created_at")
+
+  @@index([sessionId, revokedAt])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
+}
+
+model OauthTransaction {
+  id                    String    @id @default(uuid()) @db.Uuid
+  stateHash             String    @unique @map("state_hash")
+  nonce                 String
+  encryptedCodeVerifier String    @map("encrypted_code_verifier")
+  browserBindingHash    String    @map("browser_binding_hash")
+  expiresAt             DateTime  @map("expires_at")
+  consumedAt            DateTime? @map("consumed_at")
+  createdAt             DateTime  @default(now()) @map("created_at")
+
+  @@index([expiresAt])
+  @@map("oauth_transactions")
+}
+
+model RateLimitBucket {
+  key       String   @id
+  count     Int
+  expiresAt DateTime @map("expires_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([expiresAt])
+  @@map("rate_limit_buckets")
+}
