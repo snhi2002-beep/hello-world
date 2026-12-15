@@ -4,7 +4,8 @@
     "PORT",
     "NODE_ENV",
     "DATABASE_URL",
-    "RUN_INTEGRATION_TESTS"
+    "RUN_INTEGRATION_TESTS",
+    "APPLICATIONINSIGHTS_CONNECTION_STRING"
   ],
   "tasks": {
     "build": {
