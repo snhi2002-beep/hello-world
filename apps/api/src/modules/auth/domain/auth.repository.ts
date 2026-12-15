@@ -32,6 +32,7 @@ export interface AuthRepository {
   revokeSessionByRefreshHash(tokenHash: string): Promise<void>;
   revokeAllSessions(userId: string): Promise<number>;
   isSessionActive(sessionId: string, userId: string): Promise<boolean>;
+  touchSession(sessionId: string, userId: string): Promise<boolean>;
   getUserById(userId: string): Promise<UserRecord | null>;
   listActiveSessions(userId: string): Promise<SessionSummary[]>;
   revokeSessionById(sessionId: string, userId: string): Promise<boolean>;

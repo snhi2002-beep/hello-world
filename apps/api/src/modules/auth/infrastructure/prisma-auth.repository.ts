@@ -40,11 +40,7 @@ export class PrismaAuthRepository implements AuthRepository {
       if (!candidate) return null;
 
       const consumed = await tx.oauthTransaction.updateMany({
-        where: {
-          id: candidate.id,
-          consumedAt: null,
-          expiresAt: { gt: new Date() }
-        },
+        where: { id: candidate.id, consumedAt: null, expiresAt: { gt: new Date() } },
         data: { consumedAt: new Date() }
       });
 
@@ -95,7 +91,6 @@ export class PrismaAuthRepository implements AuthRepository {
       where: { email: identity.email },
       select: { id: true }
     });
-
     if (existingByEmail) {
       throw new AppError(409, "ACCOUNT_LINK_REQUIRED", "This email is already associated with another account.");
     }
@@ -150,7 +145,6 @@ export class PrismaAuthRepository implements AuthRepository {
           absoluteExpiresAt: input.absoluteExpiresAt
         }
       });
-
       await tx.refreshToken.create({
         data: {
           sessionId: input.id,
@@ -191,7 +185,6 @@ export class PrismaAuthRepository implements AuthRepository {
           where: { id: input.currentTokenId },
           include: { session: true }
         });
-
         if (!current) return "invalid";
 
         if (current.revokedAt) {
@@ -229,10 +222,7 @@ export class PrismaAuthRepository implements AuthRepository {
 
         const claimed = await tx.refreshToken.updateMany({
           where: { id: current.id, revokedAt: null, expiresAt: { gt: now } },
-          data: {
-            revokedAt: now,
-            replacedByTokenHash: input.newTokenHash
-          }
+          data: { revokedAt: now, replacedByTokenHash: input.newTokenHash }
         });
 
         if (claimed.count !== 1) {
@@ -258,22 +248,14 @@ export class PrismaAuthRepository implements AuthRepository {
             expiresAt: input.newTokenExpiresAt
           }
         });
-
         await tx.session.update({
           where: { id: current.sessionId },
-          data: {
-            lastActivityAt: now,
-            idleExpiresAt: input.newIdleExpiresAt
-          }
+          data: { lastActivityAt: now, idleExpiresAt: input.newIdleExpiresAt }
         });
-
         return "rotated";
       }, { isolationLevel: "Serializable" });
     } catch (error) {
       if (!isSerializationFailure(error)) throw error;
-
-      // A competing refresh may have committed while this transaction retried.
-      // Conservatively revoke the family rather than allow two valid refresh chains.
       const token = await this.prisma.refreshToken.findUnique({
         where: { id: input.currentTokenId },
         select: { sessionId: true }
@@ -300,8 +282,7 @@ export class PrismaAuthRepository implements AuthRepository {
 
   async revokeSessionByRefreshHash(tokenHash: string): Promise<void> {
     const token = await this.prisma.refreshToken.findUnique({ where: { tokenHash } });
-    if (!token) return;
-    await this.revokeRefreshFamily(token.sessionId, "USER_LOGOUT");
+    if (token) await this.revokeRefreshFamily(token.sessionId, "USER_LOGOUT");
   }
 
   async revokeAllSessions(userId: string): Promise<number> {
@@ -327,17 +308,33 @@ export class PrismaAuthRepository implements AuthRepository {
   }
 
   async isSessionActive(sessionId: string, userId: string): Promise<boolean> {
+    const now = new Date();
     const session = await this.prisma.session.findFirst({
       where: {
         id: sessionId,
         userId,
         revokedAt: null,
-        idleExpiresAt: { gt: new Date() },
-        absoluteExpiresAt: { gt: new Date() }
+        idleExpiresAt: { gt: now },
+        absoluteExpiresAt: { gt: now }
       },
       select: { id: true }
     });
     return session !== null;
+  }
+
+  async touchSession(sessionId: string, userId: string): Promise<boolean> {
+    const now = new Date();
+    const result = await this.prisma.session.updateMany({
+      where: {
+        id: sessionId,
+        userId,
+        revokedAt: null,
+        idleExpiresAt: { gt: now },
+        absoluteExpiresAt: { gt: now }
+      },
+      data: { lastActivityAt: now }
+    });
+    return result.count === 1;
   }
 
   async getUserById(userId: string): Promise<UserRecord | null> {
@@ -391,22 +388,15 @@ export class PrismaAuthRepository implements AuthRepository {
         });
         return true;
       }
-
       return false;
     });
   }
 }
 
 function isUniqueConstraintError(error: unknown): boolean {
-  return typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    error.code === "P2002";
+  return typeof error === "object" && error !== null && "code" in error && error.code === "P2002";
 }
 
 function isSerializationFailure(error: unknown): boolean {
-  return typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    error.code === "P2034";
+  return typeof error === "object" && error !== null && "code" in error && error.code === "P2034";
 }

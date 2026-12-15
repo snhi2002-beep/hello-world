@@ -7,7 +7,6 @@ import type { PrismaClient } from "./generated/prisma/client.js";
 import { env } from "./config/env.js";
 import { prisma as defaultPrisma } from "./infrastructure/database/prisma.js";
 import { logger } from "./shared/logging/logger.js";
-import { AppError } from "./shared/errors/app-error.js";
 import { errorHandler, notFoundHandler } from "./shared/errors/error-handler.js";
 import { requestContextMiddleware } from "./shared/http/request-context.middleware.js";
 import { databaseRateLimit } from "./shared/middleware/database-rate-limit.js";
@@ -79,8 +78,7 @@ export function createApp(prismaClient: PrismaClient = defaultPrisma) {
     env.JWT_SECRET,
     "hello-world-api",
     "hello-world-web",
-    15 * 60,
-    7 * 24 * 60 * 60
+    15 * 60
   );
   const authService = new AuthService(
     repository,

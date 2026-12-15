@@ -66,10 +66,7 @@ export class AuthService {
       throw new AppError(401, "OAUTH_TRANSACTION_INVALID", "The Google sign-in transaction is invalid or expired.");
     }
 
-    const codeVerifier = decryptSecret(
-      transaction.encryptedCodeVerifier,
-      this.oauthEncryptionKey
-    );
+    const codeVerifier = decryptSecret(transaction.encryptedCodeVerifier, this.oauthEncryptionKey);
     const identity = await this.google.verifyCallback(input.callbackUrl, {
       state: input.state,
       nonce: transaction.nonce,
@@ -89,11 +86,7 @@ export class AuthService {
       absoluteExpiresAt.getTime()
     ));
 
-    const refreshToken = await this.tokens.createRefreshToken(
-      user.id,
-      sessionId,
-      refreshExpiresAt
-    );
+    const refreshToken = await this.tokens.createRefreshToken(user.id, sessionId, refreshExpiresAt);
 
     await this.repository.createSession({
       id: sessionId,
@@ -145,11 +138,7 @@ export class AuthService {
       now.getTime() + IDLE_SESSION_TTL,
       stored.session.absoluteExpiresAt.getTime()
     ));
-    const nextRefreshToken = await this.tokens.createRefreshToken(
-      claims.userId,
-      claims.sessionId,
-      nextExpiry
-    );
+    const nextRefreshToken = await this.tokens.createRefreshToken(claims.userId, claims.sessionId, nextExpiry);
 
     const rotation = await this.repository.rotateRefreshToken({
       currentTokenId: stored.id,
@@ -181,6 +170,11 @@ export class AuthService {
     const claims = await this.tokens.verifyAccessToken(accessToken);
     const active = await this.repository.isSessionActive(claims.sessionId, claims.userId);
     if (!active) {
+      throw new AppError(401, "SESSION_REVOKED", "The session is no longer active.");
+    }
+
+    const touched = await this.repository.touchSession(claims.sessionId, claims.userId);
+    if (!touched) {
       throw new AppError(401, "SESSION_REVOKED", "The session is no longer active.");
     }
 
