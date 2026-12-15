@@ -26,8 +26,10 @@ test("AES-GCM protects and recovers OAuth secrets", () => {
 test("AES-GCM rejects tampered ciphertext", () => {
   const encrypted = encryptSecret("pkce-verifier", key);
   const pieces = encrypted.split(".");
-  const damaged = pieces[2]!.slice(0, -1) + (pieces[2]!.endsWith("A") ? "B" : "A");
-  assert.throws(() => decryptSecret([pieces[0], pieces[1], damaged].join("."), key));
+  const ciphertext = Buffer.from(pieces[2]!, "base64url");
+  ciphertext[0] = ciphertext[0]! ^ 0x01;
+  const damaged = [pieces[0], pieces[1], ciphertext.toString("base64url")].join(".");
+  assert.throws(() => decryptSecret(damaged, key));
 });
 
 test("AES-GCM rejects keys with an invalid length", () => {
